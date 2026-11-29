@@ -40,26 +40,50 @@ jobs:
         env:
           EXPECTED_ARCH: ${{ matrix.arch }}
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          diagnostics="$(mktemp)"
+          stage="checking the runner architecture"
+          report_failure() {
+            local status=$?
+            printf '::error::DMG preview failed while %s (exit %s)\n' "$stage" "$status"
+            {
+              printf '### DMG preview failed\n\nStage – %s (exit %s)\n\n' "$stage" "$status"
+              printf '\x60\x60\x60text\n'
+              tail -n 30 "$diagnostics"
+              printf '\n\x60\x60\x60\n'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit "$status"
+          }
+          trap report_failure ERR
+          check() {
+            stage="$1"
+            shift
+            "$@" 2>&1 | tee -a "$diagnostics"
+          }
           test "$(uname -m)" = "$EXPECTED_ARCH"
-          python scripts/package.py
+          check "creating the DMG" python scripts/package.py
 
           images=(dist/*.dmg)
+          stage="locating the DMG"
           test "${#images[@]}" -eq 1
           image="${images[0]}"
-          hdiutil verify "$image"
+          check "verifying the DMG checksum" hdiutil verify "$image"
 
+          stage="creating a mount directory"
           mount_dir="$(mktemp -d)"
-          hdiutil attach "$image" -readonly -nobrowse -mountpoint "$mount_dir"
+          check "mounting the DMG" hdiutil attach "$image" -readonly -nobrowse -mountpoint "$mount_dir"
           trap 'hdiutil detach "$mount_dir" >/dev/null' EXIT
           app="$mount_dir/Patchlook.app"
+          stage="checking the app architecture"
           test "$(lipo -archs "$app/Contents/MacOS/patchlook")" = "$EXPECTED_ARCH"
+          stage="checking the Applications shortcut"
           test "$(readlink "$mount_dir/Applications")" = /Applications
-          codesign --verify --deep --strict --verbose=2 "$app"
-          plutil -extract LSMinimumSystemVersion raw -o - "$app/Contents/Info.plist"
-          hdiutil detach "$mount_dir"
+          check "verifying the app signature" codesign --verify --deep --strict --verbose=2 "$app"
+          check "reading the minimum macOS version" plutil -extract LSMinimumSystemVersion raw -o - "$app/Contents/Info.plist"
+          check "detaching the DMG" hdiutil detach "$mount_dir"
           trap - EXIT
 
+          stage="recording the DMG checksum"
           cd dist
           image="$(basename "$image")"
           shasum -a 256 "$image" | tee "$image.sha256"
