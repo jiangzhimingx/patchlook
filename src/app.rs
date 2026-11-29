@@ -1,6 +1,6 @@
 use crate::{
     change_tree::{ChangeTree, file_status_color, stats_label},
-    diff_overview::DiffOverview,
+    diff_overview,
     diff_search::{DiffSearch, FindInDiff},
     file_icons::file_icon,
     image_diff::{ImageDiff, ImageVersions, image_format},
@@ -77,7 +77,6 @@ enum ChangeOperation {
 enum FileContent {
     Text {
         diffs: Vec<DiffFile>,
-        overview: DiffOverview,
         review: Option<Arc<ReviewPatch>>,
     },
     Image(ImageVersions),
@@ -94,11 +93,8 @@ impl FileContent {
             if commit.is_none() {
                 Self::from_review(repo.review_patch(change)?)
             } else {
-                let patch = repo.patch(change, commit)?;
-                let (diffs, overview) = DiffOverview::parse([patch.as_str()])?;
                 Ok(Self::Text {
-                    diffs,
-                    overview,
+                    diffs: DiffFile::parse(&repo.patch(change, commit)?)?,
                     review: None,
                 })
             }
@@ -106,10 +102,15 @@ impl FileContent {
     }
 
     fn from_review(review: ReviewPatch) -> anyhow::Result<Self> {
-        let (diffs, overview) = DiffOverview::parse(review.patches())?;
+        let diffs = review
+            .patches()
+            .map(DiffFile::parse)
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .flatten()
+            .collect();
         Ok(Self::Text {
             diffs,
-            overview,
             review: Some(Arc::new(review)),
         })
     }
@@ -311,7 +312,6 @@ struct ChangeState {
     selected_file: Option<usize>,
     diff: Entity<DiffState>,
     find: Entity<DiffSearch>,
-    overview: DiffOverview,
     staging_patch: Option<Arc<ReviewPatch>>,
     image: Option<Entity<ImageDiff>>,
     image_subscription: Option<Subscription>,
@@ -348,7 +348,6 @@ impl ChangeState {
             selected_file: None,
             diff,
             find,
-            overview: DiffOverview::default(),
             staging_patch: None,
             image: None,
             image_subscription: None,
@@ -440,6 +439,7 @@ pub struct Patchlook {
     write_task: Option<Task<()>>,
     write_history: WriteHistory,
     preferences: Preferences,
+    diff_overview_width: Pixels,
     about: Entity<crate::about::AboutPanel>,
     external_files: Vec<tempfile::TempDir>,
     #[cfg(test)]
@@ -565,6 +565,7 @@ impl Patchlook {
             working: ChangeState::new(preferences.layout, cx),
             history: HistoryState::new(preferences.layout, cx),
             preferences,
+            diff_overview_width: diff_overview::DEFAULT_WIDTH,
             about: cx.new(crate::about::AboutPanel::new),
             host_verification: crate::ssh_host::HostVerification::new(window, cx),
             external_files: Vec::new(),
@@ -1914,15 +1915,9 @@ impl Patchlook {
         let files = self.files_for_mut(source);
         match result {
             Ok(content) => {
-                let (diffs, overview, image, staging) = match content {
-                    FileContent::Text {
-                        diffs,
-                        overview,
-                        review,
-                    } => (diffs, overview, None, review),
-                    FileContent::Image(image) => {
-                        (Vec::new(), DiffOverview::default(), Some(image), None)
-                    }
+                let (diffs, image, staging) = match content {
+                    FileContent::Text { diffs, review } => (diffs, None, review),
+                    FileContent::Image(image) => (Vec::new(), Some(image), None),
                 };
                 let same_content = stable_side.is_some()
                     && files
@@ -1931,7 +1926,6 @@ impl Patchlook {
                         .zip(staging.as_ref())
                         .is_some_and(|(old, new)| old.patches().eq(new.patches()));
                 files.staging_patch = staging;
-                files.overview = overview;
                 files.empty_patch = diffs.is_empty() && image.is_none();
                 files.image = image.map(|image| cx.new(|_| ImageDiff::new(image)));
                 files.image_subscription = files
@@ -1951,7 +1945,6 @@ impl Patchlook {
             }
             Err(error) => {
                 files.staging_patch = None;
-                files.overview = DiffOverview::default();
                 files.image = None;
                 files.image_subscription = None;
                 files.diff.update(cx, |diff, cx| diff.set_files([], cx));
@@ -4094,9 +4087,21 @@ impl Patchlook {
                 })
                 .soft_wrap(self.preferences.soft_wrap)
                 .hunk_separator(DiffHunkSeparator::Wave);
-            files
-                .overview
-                .view(files.find.read(cx).highlight(diff, cx), &files.diff, cx)
+            let app = cx.entity().downgrade();
+            diff_overview::view(
+                files.find.read(cx).highlight(diff, cx),
+                &files.diff,
+                self.diff_overview_width,
+                move |width, cx| {
+                    let _ = app.update(cx, |this, cx| {
+                        if this.diff_overview_width != width {
+                            this.diff_overview_width = width;
+                            cx.notify();
+                        }
+                    });
+                },
+                cx,
+            )
         } else if self.view == View::Working && self.active_files().changes.is_empty() {
             self.message("clean_title", Some("clean_body"), cx)
         } else if self.view != View::Working && self.history.commits.is_empty() {
@@ -4431,7 +4436,7 @@ mod tests {
     use crate::strings::language_name;
     use core::prelude::v1::test;
     use gpui_kit::component::scroll::ScrollbarHandle;
-    use gpui_kit::test::{TestQueryExt, TestWindowExt};
+    use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
     use patchlook::git::Area;
 
     #[test]
@@ -4665,6 +4670,7 @@ mod tests {
             working: ChangeState::new(Layout::Split, cx),
             history: HistoryState::new(Layout::Split, cx),
             preferences: Preferences::default(),
+            diff_overview_width: diff_overview::DEFAULT_WIDTH,
             about: cx.new(crate::about::AboutPanel::new),
             host_verification: crate::ssh_host::HostVerification::new(window, cx),
             external_files: Vec::new(),
@@ -8252,6 +8258,29 @@ mod tests {
             };
             assert!(!visible(window, "INSERTED_NEAR_END"));
             let track = window.find("diff-overview").bounds();
+            assert!(
+                track.size.width > px(12.),
+                "the overview needs a wider default"
+            );
+            let grip = window.find("diff-overview-resize").bounds().center();
+            window.pointer_down(grip, MouseButton::Left, cx);
+            window.pointer_move(grip - point(px(12.), px(0.)), Some(MouseButton::Left), cx);
+            window.pointer_move(grip - point(px(48.), px(0.)), Some(MouseButton::Left), cx);
+            window.pointer_up(grip - point(px(48.), px(0.)), MouseButton::Left, cx);
+            let resized = window.find("diff-overview").bounds();
+            assert!(resized.size.width > track.size.width + px(20.));
+
+            let x = resized.left() + px(3.);
+            let start = point(x, resized.top() + resized.size.height * 0.05);
+            let finish = point(x, resized.top() + resized.size.height * 0.62);
+            assert!(!visible(window, "Line 128"));
+            window.drag(start, finish, cx);
+            assert!(
+                visible(window, "Line 128"),
+                "the overview thumb should scroll the diff"
+            );
+
+            let track = resized;
             for (index, fraction, label) in [
                 (1usize, 0.80, "INSERTED_NEAR_END"),
                 (0usize, 0.20, "Line 40"),
@@ -8265,6 +8294,27 @@ mod tests {
                 assert!(visible(window, label), "marker did not reveal {label}");
                 assert_eq!(app.read(cx).working.selected_file, Some(0));
             }
+
+            let grip = window.find("diff-overview-resize").bounds().center();
+            window.pointer_down(grip, MouseButton::Left, cx);
+            window.pointer_move(grip + point(px(10.), px(0.)), Some(MouseButton::Left), cx);
+            window.pointer_move(grip + point(px(36.), px(0.)), Some(MouseButton::Left), cx);
+            window.pointer_up(grip + point(px(36.), px(0.)), MouseButton::Left, cx);
+            assert!(window.find("diff-overview").bounds().size.width < track.size.width - px(20.));
+
+            let diff = app.read(cx).working.diff.clone();
+            diff.update(cx, |diff, cx| {
+                diff.set_context_lines(Some(1), cx);
+                diff.scroll_to_file("changes.txt", cx);
+            });
+            window.render_frame(cx);
+            assert!(diff.read(cx).has_collapsed_context());
+            let overview = diff.read(cx).overview();
+            assert_eq!(overview.marks().len(), 2);
+            assert_eq!(
+                overview.scroll_viewport_size().unwrap().height,
+                overview.content_size().height
+            );
         })
         .unwrap();
     }
