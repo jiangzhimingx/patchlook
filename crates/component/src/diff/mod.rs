@@ -3,6 +3,7 @@
 //! [`DiffState`] for all of them in the owner, and build [`Diff`] during rendering.
 mod conflict;
 mod document;
+mod overview;
 mod parser;
 #[cfg(test)]
 mod parser_tests;
@@ -12,6 +13,7 @@ mod state;
 
 pub use conflict::{DiffConflict, DiffConflictResolution};
 pub use document::{DiffFile, DiffFileStatus, DiffLinePosition, DiffLineRange, DiffSide};
+pub use overview::{DiffOverview, DiffOverviewMark};
 pub use parser::DiffParseError;
 pub use presentation::DiffInlineUnit;
 pub use state::{DiffEvent, DiffState};
@@ -223,6 +225,7 @@ pub struct Diff {
     change_background: bool,
     change_background_opacity: Option<ChangeBackgroundOpacity>,
     soft_wrap: bool,
+    vertical_scrollbar: bool,
     header: HeaderSlots,
     annotations: Rc<Annotations>,
     annotation_content: Option<AnnotationRenderer>,
@@ -258,6 +261,7 @@ impl Diff {
             change_background: true,
             change_background_opacity: None,
             soft_wrap: false,
+            vertical_scrollbar: true,
             header: HeaderSlots::default(),
             annotations: Rc::default(),
             annotation_content: None,
@@ -376,6 +380,13 @@ impl Diff {
     /// Default is false.
     pub fn soft_wrap(mut self, value: bool) -> Self {
         self.soft_wrap = value;
+        self
+    }
+
+    /// Shows the built-in vertical scrollbar. A caller using an overview
+    /// scrollbar can disable it while keeping the same scrolling list.
+    pub fn vertical_scrollbar(mut self, show: bool) -> Self {
+        self.vertical_scrollbar = show;
         self
     }
     /// Supplies annotations with stable identities and targets.
@@ -695,13 +706,15 @@ fn render_diff(
             )
         })
         .when(has_rows, |this| {
-            this.child(Scrollbar::vertical(&scrollbar))
-                .when(!soft_wrap, |this| {
-                    this.child(Scrollbar::horizontal(&PaneScrollbar {
-                        source: horizontal.clone(),
-                        rows: scrollbar.clone(),
-                    }))
-                })
+            this.when(props.vertical_scrollbar, |this| {
+                this.child(Scrollbar::vertical(&scrollbar))
+            })
+            .when(!soft_wrap, |this| {
+                this.child(Scrollbar::horizontal(&PaneScrollbar {
+                    source: horizontal.clone(),
+                    rows: scrollbar.clone(),
+                }))
+            })
         })
         // A line-number drag may finish anywhere, including outside the body.
         .on_mouse_up(

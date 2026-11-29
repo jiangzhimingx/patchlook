@@ -230,6 +230,7 @@ pub struct DiffState {
     header_rows: Vec<usize>,
     rows: Rc<Vec<DisplayRow>>,
     change_rows: Vec<usize>,
+    overview_marks: Rc<[super::DiffOverviewMark]>,
     list: ListState,
     horizontal_scroll: ScrollHandle,
     focus: FocusHandle,
@@ -367,6 +368,7 @@ impl DiffState {
             header_rows: Vec::new(),
             rows: Rc::default(),
             change_rows: Vec::new(),
+            overview_marks: Rc::default(),
             list: ListState::new(0, ListAlignment::Top, px(0.)),
             horizontal_scroll: ScrollHandle::new(),
             focus,
@@ -505,6 +507,15 @@ impl DiffState {
     /// The files in patch order.
     pub fn files(&self) -> &[DiffFile] {
         &self.files
+    }
+
+    /// Returns the overview for the same projected rows used by the diff.
+    pub fn overview(&self) -> super::DiffOverview {
+        super::DiffOverview {
+            list: self.list.clone(),
+            row_height: self.row_height.unwrap_or(px(20.)),
+            marks: self.overview_marks.clone(),
+        }
     }
     pub fn mode(&self) -> DiffMode {
         self.mode
@@ -1449,7 +1460,12 @@ impl DiffState {
     fn rebuild(&mut self, reset: bool) {
         let rows = self.project_rows();
         self.file_rows = source_rows(&self.files, &rows);
-        self.change_rows = changed_groups(&rows);
+        self.overview_marks = super::overview::marks_for_rows(&rows, &self.files);
+        self.change_rows = self
+            .overview_marks
+            .iter()
+            .map(|mark| mark.rows.start)
+            .collect();
         self.header_rows = rows
             .iter()
             .enumerate()
@@ -1682,18 +1698,6 @@ fn source_rows(files: &[DiffFile], rows: &[DisplayRow]) -> Vec<FileRows> {
         }
     }
     file_rows
-}
-
-fn changed_groups(rows: &[DisplayRow]) -> Vec<usize> {
-    let changed = |row: &DisplayRow| matches!(row, DisplayRow::Code { changed: true, .. });
-    rows.iter()
-        .enumerate()
-        .filter_map(|(ix, row)| {
-            (changed(row)
-                && (ix == 0 || !changed(&rows[ix - 1]) || rows[ix - 1].file() != row.file()))
-            .then_some(ix)
-        })
-        .collect()
 }
 
 const SIDE_BIT: u64 = 1 << 40;

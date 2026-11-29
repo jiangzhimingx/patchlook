@@ -75,6 +75,11 @@ pub trait ScrollbarHandle: 'static {
     fn set_offset(&self, offset: Point<Pixels>);
     /// The full size of the content, including padding.
     fn content_size(&self) -> Size<Pixels>;
+    /// Viewport size in the handle's own scroll units, when it differs from
+    /// the scrollbar's layout size.
+    fn scroll_viewport_size(&self) -> Option<Size<Pixels>> {
+        None
+    }
     /// Called when start dragging the scrollbar thumb.
     fn start_drag(&self) {}
     /// Called when end dragging the scrollbar thumb.
@@ -822,6 +827,7 @@ pub struct Scrollbar {
     // Scroll range may use a smaller viewport than the padded track bounds.
     scroll_viewport_size: Option<Size<Pixels>>,
     use_layout_bounds: bool,
+    show_when_fitting: bool,
     /// Maximum frames per second for scrolling by drag. Default is 120 FPS.
     ///
     /// This is used to limit the update rate of the scrollbar when it is
@@ -847,6 +853,7 @@ impl Scrollbar {
             viewport_bounds: None,
             scroll_viewport_size: None,
             use_layout_bounds: false,
+            show_when_fitting: false,
             styles: ScrollbarStyles::default(),
         }
     }
@@ -910,6 +917,12 @@ impl Scrollbar {
     /// overlay container rather than by the underlying scroll handle.
     pub fn viewport_from_layout(mut self) -> Self {
         self.use_layout_bounds = true;
+        self
+    }
+
+    /// Keep a full-length thumb when all of the content is visible.
+    pub fn show_when_fitting(mut self, show: bool) -> Self {
+        self.show_when_fitting = show;
         self
     }
 
@@ -1229,6 +1242,9 @@ impl ThumbGeometry {
     }
 
     fn start(self, offset: Pixels) -> Pixels {
+        if self.travel <= px(0.) || self.extent <= px(0.) {
+            return self.origin + self.inset;
+        }
         self.origin + self.inset + (-offset / self.extent).clamp(0., 1.) * self.travel
     }
 
@@ -1379,7 +1395,10 @@ impl Element for Scrollbar {
         let scroll_size = self
             .scroll_size
             .unwrap_or(self.scroll_handle.content_size());
-        let scroll_viewport_size = self.scroll_viewport_size.unwrap_or(hitbox.size);
+        let scroll_viewport_size = self
+            .scroll_viewport_size
+            .or_else(|| self.scroll_handle.scroll_viewport_size())
+            .unwrap_or(hitbox.size);
 
         for axis in self.axis.all().into_iter() {
             let is_vertical = axis.is_vertical();
@@ -1414,7 +1433,9 @@ impl Element for Scrollbar {
             };
 
             // Hide scrollbar, if the scroll area is smaller than the container.
-            if scroll_area_size <= scroll_viewport_size {
+            if scroll_area_size <= px(0.)
+                || (scroll_area_size <= scroll_viewport_size && !self.show_when_fitting)
+            {
                 has_both = false;
                 continue;
             }
