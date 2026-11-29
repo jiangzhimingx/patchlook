@@ -2289,7 +2289,7 @@ dependencies = [
 [[package]]
 name = "gpui-base"
 version = "0.8.0"
-source = "git+https://github.com/jiangzhimingx/patchlook.git?rev=7568d13d14503c03d5b34ac001e2a10b744168dc#7568d13d14503c03d5b34ac001e2a10b744168dc"
+source = "git+https://github.com/jiangzhimingx/patchlook.git?rev=680e3786572d02d71963fe8119d31d7a7c5a019f#680e3786572d02d71963fe8119d31d7a7c5a019f"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -2330,7 +2330,7 @@ dependencies = [
 [[package]]
 name = "gpui-component"
 version = "0.8.0"
-source = "git+https://github.com/jiangzhimingx/patchlook.git?rev=7568d13d14503c03d5b34ac001e2a10b744168dc#7568d13d14503c03d5b34ac001e2a10b744168dc"
+source = "git+https://github.com/jiangzhimingx/patchlook.git?rev=680e3786572d02d71963fe8119d31d7a7c5a019f#680e3786572d02d71963fe8119d31d7a7c5a019f"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2379,7 +2379,7 @@ dependencies = [
 [[package]]
 name = "gpui-component-macros"
 version = "0.8.0"
-source = "git+https://github.com/jiangzhimingx/patchlook.git?rev=7568d13d14503c03d5b34ac001e2a10b744168dc#7568d13d14503c03d5b34ac001e2a10b744168dc"
+source = "git+https://github.com/jiangzhimingx/patchlook.git?rev=680e3786572d02d71963fe8119d31d7a7c5a019f#680e3786572d02d71963fe8119d31d7a7c5a019f"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -2703,7 +2703,7 @@ dependencies = [
 [[package]]
 name = "gpui-kit"
 version = "0.8.0"
-source = "git+https://github.com/jiangzhimingx/patchlook.git?rev=7568d13d14503c03d5b34ac001e2a10b744168dc#7568d13d14503c03d5b34ac001e2a10b744168dc"
+source = "git+https://github.com/jiangzhimingx/patchlook.git?rev=680e3786572d02d71963fe8119d31d7a7c5a019f#680e3786572d02d71963fe8119d31d7a7c5a019f"
 dependencies = [
  "gpui-base",
  "gpui-component",
@@ -2719,7 +2719,7 @@ dependencies = [
 [[package]]
 name = "gpui-kit-assets"
 version = "0.8.0"
-source = "git+https://github.com/jiangzhimingx/patchlook.git?rev=7568d13d14503c03d5b34ac001e2a10b744168dc#7568d13d14503c03d5b34ac001e2a10b744168dc"
+source = "git+https://github.com/jiangzhimingx/patchlook.git?rev=680e3786572d02d71963fe8119d31d7a7c5a019f#680e3786572d02d71963fe8119d31d7a7c5a019f"
 dependencies = [
  "anyhow",
  "gpui-pre",
