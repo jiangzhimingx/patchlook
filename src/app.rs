@@ -8555,7 +8555,7 @@ mod tests {
         .unwrap();
 
         let (find, replacement) = if cfg!(target_os = "macos") {
-            ("cmd-f", "shift-cmd-j")
+            ("cmd-f", "cmd-shift-j")
         } else {
             ("ctrl-f", "ctrl-shift-j")
         };
