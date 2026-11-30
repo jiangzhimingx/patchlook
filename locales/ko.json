@@ -1,4 +1,12 @@
 {
+  "keyboard_shortcuts": "키보드 단축키",
+  "previous_changed_file": "이전 변경 파일",
+  "next_changed_file": "다음 변경 파일",
+  "press_shortcut": "단축키 누르기",
+  "shortcut_in_use": "이미 사용 중인 단축키입니다.",
+  "shortcut_requires_modifier": "보조 키 또는 기능 키를 사용하세요.",
+  "reset_shortcuts": "기본값 복원",
+  "save_shortcuts": "저장",
   "find_in_diff": "차이에서 찾기",
   "previous_match": "이전 일치 항목",
   "next_match": "다음 일치 항목",

@@ -104,10 +104,15 @@ Use ordinary `git commit` without `-a` or file arguments to commit exactly the s
 
 ## Keyboard shortcuts
 
+Open **Keyboard Shortcuts** from the application menu to change the review shortcuts or restore their defaults. Shortcuts apply in Patchlook. Change navigation requires focus in the diff, and file switching also works from the changed-files list.
+
 | Action | macOS | Windows / Linux |
 | --- | --- | --- |
 | Open repository | `⌘ O` | `Ctrl O` |
 | Refresh | `⌘ R` / `F5` | `Ctrl R` / `F5` |
+| Find in diff | `⌘ F` | `Ctrl F` |
+| Previous / next change | `⌘ ↑` / `⌘ ↓` | `Ctrl ↑` / `Ctrl ↓` |
+| Previous / next changed file | `⌥⌘ ←` / `⌥⌘ →` | `Ctrl Shift ←` / `Ctrl Shift →` |
 | Copy selection | `⌘ C` | `Ctrl C` |
 | Select all in the current diff pane | `⌘ A` | `Ctrl A` |
 | Navigate the file tree | Arrow keys | Arrow keys |

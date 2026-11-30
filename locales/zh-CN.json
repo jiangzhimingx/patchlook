@@ -1,4 +1,12 @@
 {
+  "keyboard_shortcuts": "快捷键",
+  "previous_changed_file": "上一个改动文件",
+  "next_changed_file": "下一个改动文件",
+  "press_shortcut": "按下快捷键",
+  "shortcut_in_use": "该快捷键已被使用。",
+  "shortcut_requires_modifier": "请使用组合键或功能键。",
+  "reset_shortcuts": "恢复默认",
+  "save_shortcuts": "保存",
   "find_in_diff": "在差异中查找",
   "previous_match": "上一处匹配",
   "next_match": "下一处匹配",

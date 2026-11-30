@@ -25,10 +25,6 @@ const FIND_DELAY: Duration = Duration::from_millis(150);
 
 gpui_kit::actions!(patchlook, [FindInDiff]);
 
-pub fn init(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new("secondary-f", FindInDiff, None)]);
-}
-
 #[derive(Default)]
 struct Matches {
     lines: Vec<MatchedLine>,

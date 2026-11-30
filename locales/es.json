@@ -1,4 +1,12 @@
 {
+  "keyboard_shortcuts": "Atajos de teclado",
+  "previous_changed_file": "Archivo modificado anterior",
+  "next_changed_file": "Archivo modificado siguiente",
+  "press_shortcut": "Pulsa el atajo",
+  "shortcut_in_use": "Este atajo ya está en uso.",
+  "shortcut_requires_modifier": "Usa una tecla modificadora o de función.",
+  "reset_shortcuts": "Restaurar valores predeterminados",
+  "save_shortcuts": "Guardar",
   "find_in_diff": "Buscar en las diferencias",
   "previous_match": "Coincidencia anterior",
   "next_match": "Coincidencia siguiente",

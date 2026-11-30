@@ -1,4 +1,12 @@
 {
+  "keyboard_shortcuts": "Tastenkürzel",
+  "previous_changed_file": "Vorherige geänderte Datei",
+  "next_changed_file": "Nächste geänderte Datei",
+  "press_shortcut": "Tastenkürzel drücken",
+  "shortcut_in_use": "Dieses Tastenkürzel ist bereits belegt.",
+  "shortcut_requires_modifier": "Eine Modifikatortaste oder Funktionstaste verwenden.",
+  "reset_shortcuts": "Standard wiederherstellen",
+  "save_shortcuts": "Speichern",
   "find_in_diff": "Im Diff suchen",
   "previous_match": "Vorheriger Treffer",
   "next_match": "Nächster Treffer",

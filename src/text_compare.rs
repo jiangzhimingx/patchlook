@@ -1,6 +1,7 @@
 use crate::{
-    app::{About, Quit},
+    app::{About, Quit, Refresh},
     diff_search::{DiffSearch, FindInDiff},
+    shortcuts::{NextChange, PreviousChange},
     strings::tr,
     ui::{
         DIFF_INLINE_MAX_LINE_BYTES, DisplaySettings, apply_appearance, apply_language, icon_button,
@@ -31,12 +32,7 @@ use std::path::PathBuf;
 
 gpui_kit::actions!(
     patchlook,
-    [
-        NewTextComparison,
-        CompareText,
-        RefreshComparison,
-        CloseTextComparison
-    ]
+    [NewTextComparison, CompareText, CloseTextComparison]
 );
 
 pub fn init(cx: &mut App) {
@@ -53,8 +49,6 @@ pub fn init(cx: &mut App) {
             CompareText,
             Some("TextComparison > Input"),
         ),
-        KeyBinding::new("secondary-r", RefreshComparison, Some("TextComparison")),
-        KeyBinding::new("f5", RefreshComparison, Some("TextComparison")),
         KeyBinding::new("secondary-w", CloseTextComparison, Some("TextComparison")),
     ]);
 }
@@ -392,12 +386,7 @@ impl TextComparison {
         );
     }
 
-    fn refresh_files(
-        &mut self,
-        _: &RefreshComparison,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn refresh_files(&mut self, _: &Refresh, window: &mut Window, cx: &mut Context<Self>) {
         let paths = self
             .sources
             .iter()
@@ -818,6 +807,12 @@ impl Render for TextComparison {
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::compare))
             .on_action(cx.listener(Self::refresh_files))
+            .on_action(cx.listener(|this, _: &PreviousChange, _, cx| {
+                this.diff.update(cx, DiffState::previous_change);
+            }))
+            .on_action(cx.listener(|this, _: &NextChange, _, cx| {
+                this.diff.update(cx, DiffState::next_change);
+            }))
             .on_action(cx.listener(|this, _: &FindInDiff, window, cx| {
                 if this.result {
                     this.find.update(cx, |find, cx| find.open(window, cx));
@@ -861,9 +856,7 @@ impl Render for TextComparison {
                                     || !self.sources.iter().any(|source| source.path.is_some()),
                             )
                             .on_click(cx.listener(
-                                |this, _, window, cx| {
-                                    this.refresh_files(&RefreshComparison, window, cx)
-                                },
+                                |this, _, window, cx| this.refresh_files(&Refresh, window, cx),
                             )),
                         )
                         .child(div().flex_1())
@@ -950,6 +943,7 @@ mod tests {
             gpui_kit::init(cx);
             component::set_locale("en");
             init(cx);
+            crate::shortcuts::install(&Default::default(), cx);
             open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(Bounds::new(

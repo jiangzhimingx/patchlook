@@ -1,4 +1,12 @@
 {
+  "keyboard_shortcuts": "快速鍵",
+  "previous_changed_file": "上一個變更檔案",
+  "next_changed_file": "下一個變更檔案",
+  "press_shortcut": "按下快速鍵",
+  "shortcut_in_use": "這個快速鍵已被使用。",
+  "shortcut_requires_modifier": "請使用組合鍵或功能鍵。",
+  "reset_shortcuts": "恢復預設值",
+  "save_shortcuts": "儲存",
   "find_in_diff": "在差異中尋找",
   "previous_match": "上一個符合項目",
   "next_match": "下一個符合項目",

@@ -7,6 +7,7 @@ mod diff_search;
 mod file_icons;
 mod image_diff;
 mod remote_repository;
+mod shortcuts;
 mod ssh_host;
 mod strings;
 mod text_compare;
@@ -55,11 +56,8 @@ fn main() -> anyhow::Result<()> {
             });
             cx.on_action(|_: &Quit, cx| cx.quit());
             text_compare::init(cx);
-            diff_search::init(cx);
             cx.bind_keys([
                 KeyBinding::new("secondary-o", OpenRepository, None),
-                KeyBinding::new("secondary-r", Refresh, None),
-                KeyBinding::new("f5", Refresh, None),
                 KeyBinding::new("secondary-q", Quit, None),
             ]);
             cx.on_window_closed(|cx, _| {
@@ -133,6 +131,7 @@ fn update_menus(cx: &mut App) {
             name: tr("app_name").into(),
             items: vec![
                 MenuItem::action(tr("about"), About),
+                MenuItem::action(tr("keyboard_shortcuts"), shortcuts::ShowShortcuts),
                 MenuItem::separator(),
                 MenuItem::action(tr("quit"), Quit),
             ],
