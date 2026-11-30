@@ -1,4 +1,12 @@
 {
+  "keyboard_shortcuts": "キーボードショートカット",
+  "previous_changed_file": "前の変更ファイル",
+  "next_changed_file": "次の変更ファイル",
+  "press_shortcut": "ショートカットを入力",
+  "shortcut_in_use": "このショートカットは使用済みです。",
+  "shortcut_requires_modifier": "修飾キーまたはファンクションキーを使用してください。",
+  "reset_shortcuts": "既定値に戻す",
+  "save_shortcuts": "保存",
   "find_in_diff": "差分内を検索",
   "previous_match": "前の一致",
   "next_match": "次の一致",

@@ -4,6 +4,10 @@ use crate::{
     diff_search::{DiffSearch, FindInDiff},
     file_icons::file_icon,
     image_diff::{ImageDiff, ImageVersions, image_format},
+    shortcuts::{
+        self, NextChange, NextChangedFile, PreviousChange, PreviousChangedFile, ShortcutOverrides,
+        ShowShortcuts,
+    },
     strings::tr,
     ui::{
         DIFF_INLINE_MAX_LINE_BYTES, DisplaySettings, apply_appearance, apply_language, icon_button,
@@ -494,6 +498,7 @@ impl Patchlook {
     ) -> Self {
         DisplaySettings::initialize(&preferences, cx);
         DisplaySettings::get(cx).copy_to(&mut preferences);
+        shortcuts::install(&preferences.shortcuts, cx);
         apply_appearance(preferences.appearance, window, cx);
         apply_language(preferences.language, cx);
         let repository_search =
@@ -611,14 +616,46 @@ impl Patchlook {
         self.about.update(cx, |about, cx| about.show(window, cx));
     }
 
-    fn save_preferences(&mut self) {
+    fn show_shortcuts(&mut self, _: &ShowShortcuts, window: &mut Window, cx: &mut Context<Self>) {
+        let app = cx.entity().downgrade();
+        shortcuts::show(
+            self.preferences.shortcuts.clone(),
+            move |overrides, cx| app.update(cx, |this, cx| this.save_shortcuts(overrides, cx))?,
+            window,
+            cx,
+        );
+    }
+
+    fn save_shortcuts(
+        &mut self,
+        overrides: ShortcutOverrides,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<()> {
+        let previous = std::mem::replace(&mut self.preferences.shortcuts, overrides);
+        if let Err(error) = self.write_preferences() {
+            self.preferences.shortcuts = previous;
+            return Err(error);
+        }
+        shortcuts::install(&self.preferences.shortcuts, cx);
+        crate::update_menus(cx);
+        cx.notify();
+        Ok(())
+    }
+
+    fn write_preferences(&self) -> anyhow::Result<()> {
         #[cfg(not(test))]
-        let result = self.preferences.write();
+        {
+            self.preferences.write()
+        }
         #[cfg(test)]
-        let result = self
-            .preferences
-            .write_to(&self.preferences_directory.path().join("preferences.json"));
-        if let Err(error) = result {
+        {
+            self.preferences
+                .write_to(&self.preferences_directory.path().join("preferences.json"))
+        }
+    }
+
+    fn save_preferences(&mut self) {
+        if let Err(error) = self.write_preferences() {
             self.error = Some(format!("{}: {error:#}", tr("settings_failed")));
         }
     }
@@ -1978,6 +2015,29 @@ impl Patchlook {
         cx.notify();
     }
 
+    fn adjacent_changed_file(&mut self, next: bool, cx: &mut Context<Self>) {
+        let files = self.active_files();
+        let tree_order = files
+            .change_tree
+            .as_ref()
+            .filter(|_| self.view == View::Repositories || self.preferences.tree_file_list)
+            .map(ChangeTree::file_order);
+        let count = tree_order.map_or(files.changes.len(), <[usize]>::len);
+        let position = files.selected_file.and_then(|index| match tree_order {
+            Some(order) => order.iter().position(|file| *file == index),
+            None => Some(index),
+        });
+        let target = match (position, next) {
+            (Some(position), true) => (position + 1 < count).then_some(position + 1),
+            (Some(position), false) => position.checked_sub(1),
+            (None, true) => (count > 0).then_some(0),
+            (None, false) => count.checked_sub(1),
+        };
+        if let Some(target) = target {
+            self.select_file(tree_order.map_or(target, |order| order[target]), cx);
+        }
+    }
+
     fn select_source_file(&mut self, source: Source, index: usize, cx: &mut Context<Self>) {
         if self.loading || self.files_for(source).files_loading {
             return;
@@ -2343,6 +2403,7 @@ impl Patchlook {
                     )
                     .separator()
                     .menu(tr("about"), Box::new(About))
+                    .menu(tr("keyboard_shortcuts"), Box::new(ShowShortcuts))
                     .separator()
                     .menu(tr("quit"), Box::new(Quit))
                 }),
@@ -3488,6 +3549,7 @@ impl Patchlook {
         v_flex()
             .size_full()
             .min_h_0()
+            .key_context("ChangedFiles")
             .bg(if self.view == View::Repositories {
                 cx.theme().background
             } else {
@@ -4393,6 +4455,21 @@ impl Render for Patchlook {
             .on_action(cx.listener(Self::refresh))
             .on_action(cx.listener(Self::show_about))
             .on_action(cx.listener(Self::find_in_diff))
+            .on_action(cx.listener(Self::show_shortcuts))
+            .on_action(cx.listener(|this, _: &PreviousChange, _, cx| {
+                this.active_files()
+                    .diff
+                    .update(cx, DiffState::previous_change);
+            }))
+            .on_action(cx.listener(|this, _: &NextChange, _, cx| {
+                this.active_files().diff.update(cx, DiffState::next_change);
+            }))
+            .on_action(cx.listener(|this, _: &PreviousChangedFile, _, cx| {
+                this.adjacent_changed_file(false, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NextChangedFile, _, cx| {
+                this.adjacent_changed_file(true, cx);
+            }))
             .child(self.toolbar(cx))
             .when_some(self.visible_error().cloned(), |view, error| {
                 view.child(
@@ -7392,8 +7469,9 @@ mod tests {
             let menu = window.within("popup-menu");
             assert_eq!(menu.find(0usize).label(), Some(tr("new_text_comparison")));
             assert_eq!(menu.find(2usize).label(), Some(tr("about")));
-            assert_eq!(menu.find(4usize).label(), Some(tr("quit")));
-            assert!(menu.try_find(5usize).is_none());
+            assert_eq!(menu.find(3usize).label(), Some(tr("keyboard_shortcuts")));
+            assert_eq!(menu.find(5usize).label(), Some(tr("quit")));
+            assert!(menu.try_find(6usize).is_none());
             window.press("escape", cx);
         })
         .unwrap();
@@ -8147,10 +8225,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn diff_find_shortcut_navigates_folded_context(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            gpui_kit::init(cx);
-            crate::diff_search::init(cx);
-        });
+        cx.update(gpui_kit::init);
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
         let path = root.join("search.txt");
@@ -8320,7 +8395,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn change_buttons_jump_within_the_selected_file(cx: &mut TestAppContext) {
+    fn change_buttons_and_shortcuts_jump_within_the_selected_file(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
@@ -8337,7 +8412,8 @@ mod tests {
         let (handle, app) = cx.update(|cx| {
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
                 cx.new(|cx| {
-                    let mut app = test_app(window, cx);
+                    let mut app =
+                        Patchlook::from_preferences(None, Preferences::default(), None, window, cx);
                     app.view = View::Working;
                     app.load(root.to_owned(), cx);
                     app
@@ -8372,8 +8448,192 @@ mod tests {
                 );
                 assert_eq!(app.read(cx).active_files().selected_file, Some(0));
             }
+            let diff = app.read(cx).active_files().diff.clone();
+            window.focus(&diff.read(cx).focus_handle(cx), cx);
+            window.render_frame(cx);
         })
         .unwrap();
+
+        let (previous, next) = if cfg!(target_os = "macos") {
+            ("cmd-up", "cmd-down")
+        } else {
+            ("ctrl-up", "ctrl-down")
+        };
+        cx.simulate_keystrokes(handle, next);
+        let visible = |window: &Window, label| {
+            window
+                .find_all("source")
+                .iter()
+                .any(|line| line.visible() && line.label() == Some(label))
+        };
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(
+                visible(window, "SECOND_CHANGE"),
+                "next-change key did not jump"
+            );
+            window.click("open-diff-find", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("diff-find-input").is_some());
+        })
+        .unwrap();
+
+        cx.simulate_keystrokes(handle, previous);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(
+                visible(window, "SECOND_CHANGE"),
+                "search focus moved the diff"
+            );
+            let diff = app.read(cx).active_files().diff.clone();
+            window.focus(&diff.read(cx).focus_handle(cx), cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+
+        cx.simulate_keystrokes(handle, previous);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(
+                visible(window, "FIRST_CHANGE"),
+                "previous-change key did not jump"
+            );
+        })
+        .unwrap();
+
+        let (previous_file, next_file) = if cfg!(target_os = "macos") {
+            ("alt-cmd-left", "alt-cmd-right")
+        } else {
+            ("ctrl-shift-left", "ctrl-shift-right")
+        };
+        cx.simulate_keystrokes(handle, next_file);
+        cx.update_window(handle, |_, _, cx| {
+            assert_eq!(app.read(cx).active_files().selected_file, Some(1));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let diff = app.read(cx).active_files().diff.clone();
+            assert!(diff.read(cx).focus_handle(cx).is_focused(window));
+        })
+        .unwrap();
+        cx.simulate_keystrokes(handle, previous_file);
+        cx.update_window(handle, |_, _, cx| {
+            assert_eq!(app.read(cx).active_files().selected_file, Some(0));
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn shortcut_settings_reject_conflicts_and_persist_rebinding(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_reduce_motion(true);
+        });
+        let (handle, app) = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| {
+                    Patchlook::from_preferences(None, Preferences::default(), None, window, cx)
+                })
+            })
+            .unwrap()
+        });
+        cx.update_window(handle, |_, window, cx| {
+            window.activate_window();
+            window.render_frame(cx);
+            window.dispatch_action(Box::new(ShowShortcuts), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            window.click("edit-shortcut-next_change", cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+
+        let (find, replacement) = if cfg!(target_os = "macos") {
+            ("cmd-f", "shift-cmd-j")
+        } else {
+            ("ctrl-f", "ctrl-shift-j")
+        };
+        cx.simulate_keystrokes(handle, find);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("shortcut-error").label(),
+                Some(tr("shortcut_in_use"))
+            );
+        })
+        .unwrap();
+        cx.simulate_keystrokes(handle, replacement);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("shortcut-error").is_none());
+            window.click("edit-shortcut-refresh", cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.simulate_keystrokes(handle, "ctrl-f5");
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("shortcut-error").is_none());
+            window.click("save-shortcuts", cx);
+        })
+        .unwrap();
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+
+        let assert_key = |cx: &App, key: &str| {
+            let bindings = cx.key_bindings();
+            let bindings = bindings.borrow();
+            let keys = bindings
+                .bindings_for_action(&NextChange)
+                .map(|binding| binding.keystrokes()[0].unparse())
+                .collect::<Vec<_>>();
+            assert_eq!(keys, [Keystroke::parse(key).unwrap().unparse()]);
+        };
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_key(cx, replacement);
+            let keymap = cx.key_bindings();
+            let refresh_keys = keymap
+                .borrow()
+                .bindings_for_action(&Refresh)
+                .map(|binding| binding.keystrokes()[0].unparse())
+                .collect::<Vec<_>>();
+            assert_eq!(refresh_keys, ["f5", "ctrl-f5"]);
+            assert_eq!(window.focused(cx), Some(app.read(cx).focus.clone()));
+            let file = app
+                .read(cx)
+                .preferences_directory
+                .path()
+                .join("preferences.json");
+            let restored: Preferences =
+                serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+            assert_eq!(
+                restored.shortcuts.get("next_change").map(String::as_str),
+                Some(replacement)
+            );
+            window.dispatch_action(Box::new(ShowShortcuts), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            window.click("reset-shortcuts", cx);
+            window.render_frame(cx);
+            window.click("save-shortcuts", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_key(cx, "secondary-down");
+            assert!(app.read(cx).preferences.shortcuts.is_empty());
+        });
     }
 
     #[gpui_kit::test]

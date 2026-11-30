@@ -1,4 +1,12 @@
 {
+  "keyboard_shortcuts": "Raccourcis clavier",
+  "previous_changed_file": "Fichier modifié précédent",
+  "next_changed_file": "Fichier modifié suivant",
+  "press_shortcut": "Appuyez sur le raccourci",
+  "shortcut_in_use": "Ce raccourci est déjà utilisé.",
+  "shortcut_requires_modifier": "Utilisez une touche de modification ou de fonction.",
+  "reset_shortcuts": "Rétablir les valeurs par défaut",
+  "save_shortcuts": "Enregistrer",
   "find_in_diff": "Rechercher dans les différences",
   "previous_match": "Résultat précédent",
   "next_match": "Résultat suivant",
