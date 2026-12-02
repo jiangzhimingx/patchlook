@@ -28,7 +28,7 @@ use gpui_kit::{
         },
         h_flex,
         input::{Input, InputEvent as TextInputEvent, InputState},
-        menu::{DropdownMenu, PopupMenuItem},
+        menu::{ContextMenuExt, DropdownMenu, PopupMenuItem},
         resizable::{h_resizable, resizable_panel, v_resizable},
         scroll::{Scrollbar, ScrollbarHandle, ScrollbarMode},
         tooltip::Tooltip,
@@ -45,6 +45,7 @@ use patchlook::{
         merge_working_changes,
     },
     preferences::{Appearance, Language, Layout, Preferences},
+    ssh_credentials::CredentialChange,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -1238,12 +1239,19 @@ impl Patchlook {
                         ),
                 )
                 .on_ok(move |_, _, cx| match form.read(cx).connection(cx) {
-                    Ok((target, secret)) => {
+                    Ok(connection) => {
                         let _ = app.update(cx, |this, cx| {
-                            this.preferences.ssh_input_history.remember(&target);
+                            this.preferences
+                                .ssh_input_history
+                                .remember(&connection.target);
                             this.save_preferences();
                             this.view = View::Repositories;
-                            this.load_repository(target, secret, cx);
+                            this.load_repository(
+                                connection.target,
+                                connection.secret,
+                                connection.credentials,
+                                cx,
+                            );
                         });
                         true
                     }
@@ -1333,7 +1341,7 @@ impl Patchlook {
             cx.notify();
             return;
         }
-        self.load_repository(path, None, cx);
+        self.load_repository(path, None, None, cx);
     }
 
     /// Opening/refreshing a repository replaces its two snapshots. Tab changes never call this.
@@ -1341,6 +1349,7 @@ impl Patchlook {
         &mut self,
         path: RepositoryLocation,
         secret: Option<patchlook::ssh_auth::SshSecret>,
+        credentials: Option<CredentialChange>,
         cx: &mut Context<Self>,
     ) {
         if self.write_task.is_some() {
@@ -1387,7 +1396,7 @@ impl Patchlook {
                             path.clone(),
                             secret,
                             Some(verification?),
-                            control,
+                            control.clone(),
                         )?,
                     };
                     if is_submodule {
@@ -1415,14 +1424,36 @@ impl Patchlook {
                     let commit = page.as_ref().and_then(|page| page.commits.first());
                     let prepared =
                         PreparedChanges::load(&repo, changes, commit, preview.then_some(0))?;
-                    anyhow::Ok((repo, submodules, branch, branches, page, prepared))
+                    let credential_update_failed = match (credentials, &path) {
+                        (Some(change), RepositoryLocation::Ssh { options, .. }) => {
+                            change.apply(options, &control).is_err()
+                        }
+                        _ => false,
+                    };
+                    anyhow::Ok((
+                        repo,
+                        submodules,
+                        branch,
+                        branches,
+                        page,
+                        prepared,
+                        credential_update_failed,
+                    ))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.loading = false;
                 this.pending_connection = None;
                 match result {
-                    Ok((repo, submodules, branch, branches, page, prepared)) => {
+                    Ok((
+                        repo,
+                        submodules,
+                        branch,
+                        branches,
+                        page,
+                        prepared,
+                        credential_update_failed,
+                    )) => {
                         if repo.is_remote() {
                             if !reuses_connection
                                 && let Some(old) = this.connected_repository(&requested)
@@ -1478,6 +1509,9 @@ impl Patchlook {
                                 (!this.history.commits.is_empty()).then_some(0);
                         }
                         this.apply_changes(source, prepared, cx);
+                        if credential_update_failed {
+                            this.error = Some(tr("ssh_credential_failed").to_owned());
+                        }
                     }
                     Err(error) => {
                         let error = format!("{}: {error:#}", tr("load_failed"));
@@ -1495,7 +1529,7 @@ impl Patchlook {
 
     pub fn refresh(&mut self, _: &Refresh, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(repo) = &self.repository {
-            self.load_repository(repo.location.clone(), None, cx);
+            self.load_repository(repo.location.clone(), None, None, cx);
         }
     }
 
@@ -1584,46 +1618,34 @@ impl Patchlook {
             .update(cx, |input, cx| input.set_value("", window, cx));
     }
 
-    fn remove_repository(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn remove_repository(
+        &mut self,
+        path: &RepositoryLocation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.loading || self.write_task.is_some() {
             return;
         }
-        let Some(index) = self.selected_repository.as_ref().and_then(|path| {
-            if self.preferences.submodule(path).is_some() {
-                return None;
-            }
-            self.preferences
-                .recent_repositories
-                .iter()
-                .position(|entry| &entry.path == path)
-        }) else {
-            return;
-        };
-        let path = self.preferences.recent_repositories[index].path.clone();
-        if let Some(repo) = self.connected_repository(&path) {
-            self.remote_sessions
-                .retain(|_, other| !repo.shares_connection(other));
-            repo.disconnect();
-        }
-        let removed = self.preferences.remove_repository_tree(&path);
-        for path in &removed {
-            self.remote_errors.remove(path);
-            self.collapsed_repositories.remove(path);
-        }
-        let next = self
+        let Some(index) = self
             .preferences
             .recent_repositories
             .iter()
             .filter(|entry| entry.submodule.is_none())
-            .nth(index)
-            .or_else(|| {
-                self.preferences
-                    .recent_repositories
-                    .iter()
-                    .rfind(|entry| entry.submodule.is_none())
-            })
-            .map(|entry| entry.path.clone());
-
+            .position(|entry| &entry.path == path)
+        else {
+            return;
+        };
+        if let Some(repo) = self.connected_repository(path) {
+            self.remote_sessions
+                .retain(|_, other| !repo.shares_connection(other));
+            repo.disconnect();
+        }
+        let removed = self.preferences.remove_repository_tree(path);
+        for path in &removed {
+            self.remote_errors.remove(path);
+            self.collapsed_repositories.remove(path);
+        }
         if self
             .repository
             .as_ref()
@@ -1631,7 +1653,26 @@ impl Patchlook {
         {
             self.clear_repository(window, cx);
         }
-        self.selected_repository = next.clone();
+        let next = if self
+            .selected_repository
+            .as_ref()
+            .is_some_and(|path| removed.contains(path))
+        {
+            let mut roots = self
+                .preferences
+                .recent_repositories
+                .iter()
+                .filter(|entry| entry.submodule.is_none());
+            let next = roots
+                .clone()
+                .nth(index)
+                .or_else(|| roots.next_back())
+                .map(|entry| entry.path.clone());
+            self.selected_repository = next.clone();
+            next
+        } else {
+            None
+        };
         self.save_preferences();
         if let Some(path) = next {
             self.open_saved_repository(path, window, cx);
@@ -2707,7 +2748,9 @@ impl Patchlook {
                                     || self.write_task.is_some(),
                             )
                             .on_click(cx.listener(|this, _, window, cx| {
-                                this.remove_repository(window, cx)
+                                if let Some(path) = this.selected_repository.clone() {
+                                    this.remove_repository(&path, window, cx);
+                                }
                             })),
                     ),
             )
@@ -2901,7 +2944,7 @@ impl Patchlook {
         has_children: bool,
         searching: bool,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> AnyElement {
         let entry = &self.preferences.recent_repositories[index];
         let path = entry.path.clone();
         let initialized = entry.submodule.as_ref().is_none_or(|s| s.initialized);
@@ -2923,7 +2966,8 @@ impl Patchlook {
             .get(&path)
             .map(|error| format!("{path}\n{error}"))
             .unwrap_or_else(|| path.to_string());
-        div()
+        let row = div()
+            .id(("repository-row", index))
             .h(px(if submodule { SUBMODULE_ROW_HEIGHT } else { 50. }))
             .flex_none()
             .px_2()
@@ -3114,7 +3158,26 @@ impl Patchlook {
                                 ),
                         )
                     }),
+            );
+        if submodule {
+            return row.into_any_element();
+        }
+        let app = cx.entity().downgrade();
+        let busy = self.loading || self.write_task.is_some();
+        row.context_menu(move |menu, _, _| {
+            let app = app.clone();
+            let target = path.clone();
+            menu.item(
+                PopupMenuItem::new(tr("remove_repository"))
+                    .icon(IconName::Minus)
+                    .disabled(busy)
+                    .on_click(move |_, window, cx| {
+                        let _ =
+                            app.update(cx, |this, cx| this.remove_repository(&target, window, cx));
+                    }),
             )
+        })
+        .into_any_element()
     }
 
     fn sidebar_search(
@@ -5179,6 +5242,60 @@ mod tests {
             assert_eq!(state.history.commits[0].subject, "Parent commit");
             assert_eq!(state.preferences.recent_repositories.len(), 3);
         });
+
+        let other_directory = tempfile::tempdir().unwrap();
+        git(other_directory.path(), &["init", "-b", "main"]);
+        git(
+            other_directory.path(),
+            &["commit", "--allow-empty", "-m", "Other repository"],
+        );
+        let other = Repository::open(other_directory.path()).unwrap();
+        cx.update(|cx| app.update(cx, |app, cx| app.load(other.location.clone(), cx)));
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let child_index = index(app.read(cx), &child.location);
+            window.right_click(("repository", child_index), cx);
+            window.render_frame(cx);
+            assert!(window.try_find("popup-menu").is_none());
+            let parent_index = index(app.read(cx), &parent.location);
+            window.right_click(("repository", parent_index), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                app.read(cx).selected_repository.as_ref(),
+                Some(&other.location)
+            );
+            let menu = window.within("popup-menu");
+            assert_eq!(menu.find(0usize).label(), Some(tr("remove_repository")));
+            window.within("popup-menu").click(0usize, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let state = app.read(cx);
+            assert_eq!(state.preferences.recent_repositories.len(), 1);
+            assert_eq!(state.selected_repository.as_ref(), Some(&other.location));
+            assert_eq!(state.repository.as_ref().unwrap().location, other.location);
+        });
+        assert!(parent_path.join(".git").is_dir());
+        assert_eq!(
+            std::fs::read_to_string(child_path.join("untracked.txt")).unwrap(),
+            "child only\n"
+        );
+        cx.update(|cx| app.update(cx, |app, cx| app.load(parent.location.clone(), cx)));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let preferences = &app.read(cx).preferences;
+            assert_eq!(
+                preferences.submodule(&child.location).unwrap().parent,
+                parent.location
+            );
+            assert!(preferences.submodule(&missing).is_some());
+        });
     }
 
     #[gpui_kit::test]
@@ -5214,7 +5331,9 @@ mod tests {
             .unwrap()
         });
         cx.update_window(handle, |_, window, cx| {
-            app.update(cx, |app, cx| app.load_repository(remote.clone(), None, cx));
+            app.update(cx, |app, cx| {
+                app.load_repository(remote.clone(), None, None, cx)
+            });
             assert!(app.read(cx).loading);
             assert_eq!(app.read(cx).preferences.recent_repositories.len(), 2);
             window.render_frame(cx);
@@ -5268,7 +5387,9 @@ mod tests {
         cx.update_window(handle, |_, _, cx| {
             assert!(app.read(cx).error.is_none());
             // Missing credentials fail before launching SSH; no network is used by this test.
-            app.update(cx, |app, cx| app.load_repository(remote.clone(), None, cx));
+            app.update(cx, |app, cx| {
+                app.load_repository(remote.clone(), None, None, cx)
+            });
         })
         .unwrap();
         cx.run_until_parked();
@@ -5799,6 +5920,7 @@ mod tests {
             .update_window(handle, |_, window, cx| {
                 window.render_frame(cx);
                 window.render_frame(cx);
+                assert!(window.find("ssh-remember-credential").visible());
                 assert!(window.try_find("ssh-choose-config").is_none());
                 assert!(window.try_find("ssh-choose-key").is_none());
                 assert!(form.read(cx).secret.read(cx).presentation().is_masked());
@@ -5820,8 +5942,15 @@ mod tests {
                     );
                     assert_eq!(form.read(cx).secret.read(cx).value(), "session-only-secret");
                 }
-                let (target, secret) = form.read(cx).connection(cx).unwrap();
-                assert!(secret.is_some());
+                let connection = form.read(cx).connection(cx).unwrap();
+                assert!(connection.secret.is_some());
+                assert!(connection.credentials.is_none());
+                window.click("ssh-remember-credential", cx);
+                assert!(matches!(
+                    form.read(cx).connection(cx).unwrap().credentials,
+                    Some(CredentialChange::Remember(_))
+                ));
+                let target = connection.target;
                 let RepositoryLocation::Ssh { options, .. } = &target else {
                     unreachable!()
                 };
@@ -5928,7 +6057,7 @@ mod tests {
                         .into(),
                 )
                 .unwrap();
-                app.load_repository(parent.clone(), Some(secret), cx);
+                app.load_repository(parent.clone(), Some(secret), None, cx);
             })
         });
         cx.run_until_parked();
@@ -5978,6 +6107,9 @@ mod tests {
         });
         let config = PathBuf::from(std::env::var_os("PATCHLOOK_TEST_SSH_CONFIG").unwrap());
         let helper = PathBuf::from(std::env::var_os("PATCHLOOK_TEST_SSH_HELPER").unwrap());
+        let second_port = std::env::var("PATCHLOOK_TEST_SSH_SECOND_PORT")
+            .ok()
+            .map(|port| port.parse().expect("valid second fixture port"));
         let state = config.parent().unwrap();
         let directory = tempfile::tempdir().unwrap();
         git(directory.path(), &["init", "-b", "main"]);
@@ -6005,7 +6137,10 @@ mod tests {
             };
             let other = RepositoryLocation::Ssh {
                 path: "/home/review/repos/unborn".into(),
-                options,
+                options: SshOptions {
+                    port: second_port.or(options.port),
+                    ..options
+                },
             };
             let secret =
                 || credential.map(|value| SshSecret::new(value.into(), helper.clone()).unwrap());
@@ -6017,7 +6152,7 @@ mod tests {
             });
             cx.update(|cx| {
                 app.update(cx, |app, cx| {
-                    app.load_repository(target.clone(), secret(), cx);
+                    app.load_repository(target.clone(), secret(), None, cx);
                 })
             });
             cx.run_until_parked();
@@ -6058,7 +6193,7 @@ mod tests {
             // A second remote repository and a failed switch leave the first session alive.
             cx.update(|cx| {
                 app.update(cx, |app, cx| {
-                    app.load_repository(other.clone(), secret(), cx);
+                    app.load_repository(other.clone(), secret(), None, cx);
                 })
             });
             cx.run_until_parked();
@@ -6113,7 +6248,7 @@ mod tests {
             cx.run_until_parked();
             cx.update(|cx| {
                 app.update(cx, |app, cx| {
-                    app.load_repository(target.clone(), secret(), cx);
+                    app.load_repository(target.clone(), secret(), None, cx);
                 })
             });
             cx.run_until_parked();
