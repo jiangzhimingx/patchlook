@@ -18,7 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-26
+          - runner: macos-15-intel
             arch: arm64
     steps:
       - uses: actions/checkout@v4
@@ -28,6 +28,7 @@ jobs:
         with:
           toolchain: 1.95.0
           components: rustfmt, clippy
+          targets: aarch64-apple-darwin
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -36,7 +37,10 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked -- --test-threads=1
       - run: python -m unittest discover -s scripts -p 'test_*.py'
-      - run: cargo build --locked --release
+      - run: |
+          cargo build --locked --release --target aarch64-apple-darwin
+          mkdir -p target/release
+          cp target/aarch64-apple-darwin/release/patchlook target/release/patchlook
       - name: Build and verify the preview DMG
         shell: bash
         env:
@@ -44,7 +48,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           diagnostics="$(mktemp)"
-          stage="checking the runner architecture"
+          stage="checking the compiled app architecture"
           report_failure() {
             local status=$?
             printf '::error::DMG preview failed while %s (exit %s)\n' "$stage" "$status"
@@ -62,13 +66,19 @@ jobs:
             shift
             "$@" 2>&1 | tee -a "$diagnostics"
           }
-          test "$(uname -m)" = "$EXPECTED_ARCH"
+          test "$(lipo -archs target/release/patchlook)" = "$EXPECTED_ARCH"
           check "creating the DMG" python scripts/package.py
 
           images=(dist/*.dmg)
           stage="locating the DMG"
           test "${#images[@]}" -eq 1
           image="${images[0]}"
+          stage="naming the Apple Silicon disk image"
+          stem="${image%-darwin-x86_64.dmg}"
+          test "$stem" != "$image"
+          mac_image="$stem-darwin-$EXPECTED_ARCH.dmg"
+          mv "$image" "$mac_image"
+          image="$mac_image"
           check "verifying the DMG checksum" hdiutil verify "$image"
 
           stage="creating a mount directory"
