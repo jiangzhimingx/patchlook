@@ -63,6 +63,8 @@ In the unfiltered history, click one commit and Shift-click another to review th
 
 In **v0.1.7+**, **Repos** also lists submodules beneath their parent repository. Expand the parent and select a submodule to browse it as a separate repository. Uninitialized submodules are shown but cannot be opened; initialize them with Git and refresh the parent. Staging inside a submodule affects its own index; staging its entry in the parent records only the submodule revision.
 
+Right-click a top-level repository in **Recent** and choose **Remove repository from recent list**. Its submodule entries leave the list with it. The checkout stays on disk, and adding the parent again rediscovers its submodules.
+
 Select text within a line and release the mouse to highlight matching text in the diff. Press **⌘F** on macOS or **Ctrl+F** on Windows/Linux to find text, including inside folded context. Press Enter or Shift+Enter to move between matches.
 
 Refresh after making changes in another tool. Branch browsing uses the opened repository's Git references; fetch updates with your usual Git client.
@@ -79,7 +81,9 @@ Available in **v0.1.6+**. Remote repositories are always read-only.
 2. Choose **Password** or **SSH key**. Leave the key file empty to use default keys or your SSH agent.
 3. Verify the server fingerprint against a trusted source on first connection, then choose **Trust and connect**. The confirmed key is remembered for later connections.
 
-Passwords and key passphrases are not saved. Switching repositories keeps the connection; use the remote entry's menu to disconnect or reconnect. Closing the window ends its connections. SSH config files are optional and belong under **Advanced options**.
+**Recent** can hold repositories on multiple SSH servers. Switching repositories retains their connections. Use a remote entry's menu to disconnect or reconnect. Closing the window ends its connections. Optional SSH config files are under **Advanced options**.
+
+Select **Remember credentials in the system keyring** to save a password or key passphrase after a successful connection. When you reopen the saved entry, leave the credential field blank to use it. Clear the checkbox and connect successfully to forget that credential. On Linux, this option requires a Secret Service keyring.
 
 ### Stage changes
 
