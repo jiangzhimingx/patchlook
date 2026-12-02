@@ -12,11 +12,13 @@ jobs:
     name: macOS preview (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 50
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '15.0'
     strategy:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - runner: macos-26
             arch: arm64
     steps:
       - uses: actions/checkout@v4
@@ -79,7 +81,12 @@ jobs:
           stage="checking the Applications shortcut"
           test "$(readlink "$mount_dir/Applications")" = /Applications
           check "verifying the app signature" codesign --verify --deep --strict --verbose=2 "$app"
-          check "reading the minimum macOS version" plutil -extract LSMinimumSystemVersion raw -o - "$app/Contents/Info.plist"
+          stage="checking the minimum macOS version"
+          bundle_minimum="$(plutil -extract LSMinimumSystemVersion raw -o - "$app/Contents/Info.plist")"
+          binary_minimum="$(xcrun vtool -show-build "$app/Contents/MacOS/patchlook" | awk '$1 == "minos" { print $2 }')"
+          printf 'App deployment target %s and bundle minimum %s\n' "$binary_minimum" "$bundle_minimum"
+          test "$bundle_minimum" = "$MACOSX_DEPLOYMENT_TARGET"
+          test "$binary_minimum" = "$bundle_minimum"
           check "detaching the DMG" hdiutil detach "$mount_dir"
           trap - EXIT
 
